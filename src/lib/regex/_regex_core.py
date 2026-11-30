@@ -385,20 +385,21 @@ def _check_firstset(info, reverse, fs):
     # If we ignore the case, for simplicity we won't build a firstset.
     members = set()
     case_flags = NOCASE
+    case_set = set()
+
     for i in fs:
         if isinstance(i, Character) and not i.positive:
             return None
 
-#        if i.case_flags:
-#            if isinstance(i, Character):
-#                if is_cased_i(info, i.value):
-#                    return []
-#            elif isinstance(i, SetBase):
-#                return []
+        # The case flags of an uncased character don't change what it matches.
+        if isinstance(i, SetBase) or (isinstance(i, Character) and
+          is_cased_i(info, i.value)):
+            case_set.add(i.case_flags)
+
         case_flags |= i.case_flags
         members.add(i.with_flags(case_flags=NOCASE))
 
-    if case_flags == (FULLCASE | IGNORECASE):
+    if len(case_set) > 1:
         return None
 
     # Build the firstset.
@@ -2017,7 +2018,7 @@ class ZeroWidthBase(RegexBase):
         self._key = self.__class__, self.positive
 
     def get_firstset(self, reverse):
-        return set([None])
+        return {None}
 
     def _compile(self, reverse, fuzzy):
         flags = 0
@@ -2223,7 +2224,7 @@ class Branch(RegexBase):
         for b in self.branches:
             fs |= b.get_firstset(reverse)
 
-        return fs or set([None])
+        return fs or {None}
 
     def _compile(self, reverse, fuzzy):
         if not self.branches:
@@ -2432,6 +2433,9 @@ class Branch(RegexBase):
         items = set()
         case_flags = NOCASE
         for b in branches:
+            if isinstance(b, (Character, SetBase)) and not b.positive:
+                return branches
+
             if isinstance(b, (Character, Property, SetBase)):
                 # Branch starts with a single character.
                 if b.case_flags != case_flags:
@@ -2620,7 +2624,10 @@ class Character(RegexBase):
         return self
 
     def get_firstset(self, reverse):
-        return set([self])
+        if (self.case_flags & FULLIGNORECASE) == FULLIGNORECASE:
+            raise _FirstSetError()
+
+        return {self}
 
     def has_simple_start(self):
         return True
@@ -3197,7 +3204,7 @@ class LookAround(RegexBase):
         if self.positive and self.behind == reverse:
             return self.subpattern.get_firstset(reverse)
 
-        return set([None])
+        return {None}
 
     def _compile(self, reverse, fuzzy):
         flags = 0
@@ -3344,7 +3351,7 @@ class Property(RegexBase):
         return self
 
     def get_firstset(self, reverse):
-        return set([self])
+        return {self}
 
     def has_simple_start(self):
         return True
@@ -3595,7 +3602,7 @@ class Sequence(RegexBase):
                 return fs
             fs.discard(None)
 
-        return fs | set([None])
+        return fs | {None}
 
     def has_simple_start(self):
         return bool(self.items) and self.items[0].has_simple_start()
@@ -3742,7 +3749,7 @@ class SetBase(RegexBase):
           zerowidth).optimise(self.info, False)
 
     def get_firstset(self, reverse):
-        return set([self])
+        return {self}
 
     def has_simple_start(self):
         return True
@@ -3938,12 +3945,17 @@ class SetUnion(SetBase):
 
         # Are there complementary properties?
         properties = (set(), set())
+        nonmatch_characters = set()
 
         for m in items:
             if isinstance(m, Property):
                 properties[m.positive].add((m.value, m.case_flags, m.zerowidth))
+            elif isinstance(m, Character) and not m.positive:
+                nonmatch_characters.add(m.value)
 
         if properties[0] & properties[1]:
+            return AnyAll()
+        if len(nonmatch_characters) > 1:
             return AnyAll()
 
         if len(items) == 1:
@@ -4039,6 +4051,9 @@ class String(RegexBase):
         self._key = self.__class__, self.characters, self.case_flags
 
     def get_firstset(self, reverse):
+        if (self.case_flags & FULLIGNORECASE) == FULLIGNORECASE:
+            raise _FirstSetError()
+
         if reverse:
             pos = -1
         else:
@@ -4130,6 +4145,7 @@ class Source:
         self.pos = 0
         self.ignore_space = False
         self.sep = string[ : 0]
+        self.is_space = str.isspace
 
     def peek(self, override_ignore=False):
         string = self.string
@@ -4138,7 +4154,7 @@ class Source:
         try:
             if self.ignore_space and not override_ignore:
                 while True:
-                    if string[pos].isspace():
+                    if self.is_space(string[pos]):
                         # Skip over the whitespace.
                         pos += 1
                     elif string[pos] == "#":
@@ -4162,7 +4178,7 @@ class Source:
         try:
             if self.ignore_space and not override_ignore:
                 while True:
-                    if string[pos].isspace():
+                    if self.is_space(string[pos]):
                         # Skip over the whitespace.
                         pos += 1
                     elif string[pos] == "#":
@@ -4193,7 +4209,7 @@ class Source:
 
                 while len(substring) < count:
                     while True:
-                        if string[pos].isspace():
+                        if self.is_space(string[pos]):
                             # Skip over the whitespace.
                             pos += 1
                         elif string[pos] == "#":
@@ -4230,7 +4246,7 @@ class Source:
                 substring = []
 
                 while True:
-                    if string[pos].isspace():
+                    if self.is_space(string[pos]):
                         # Skip over the whitespace.
                         pos += 1
                     elif string[pos] == "#":
@@ -4276,7 +4292,7 @@ class Source:
         try:
             if self.ignore_space:
                 while True:
-                    if string[pos].isspace():
+                    if self.is_space(string[pos]):
                         # Skip over the whitespace.
                         pos += 1
                     elif string[pos] == "#":
@@ -4306,7 +4322,7 @@ class Source:
             try:
                 for c in substring:
                     while True:
-                        if string[pos].isspace():
+                        if self.is_space(string[pos]):
                             # Skip over the whitespace.
                             pos += 1
                         elif string[pos] == "#":
@@ -4348,7 +4364,7 @@ class Source:
         try:
             if self.ignore_space:
                 while True:
-                    if string[pos].isspace():
+                    if self.is_space(string[pos]):
                         pos += 1
                     elif string[pos] == "#":
                         pos = string.index("\n", pos)
@@ -4362,6 +4378,12 @@ class Source:
         except ValueError:
             # The comment extended to the end of the string.
             return True
+
+    def use_unicode_space(self, value):
+        if value:
+            self.is_space = str.isspace
+        else:
+            self.is_space = lambda c: c in " \t\n\r\f\v"
 
 class Info:
     "Info about the regular expression."
