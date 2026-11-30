@@ -480,7 +480,8 @@ cdef xmlparser.xmlParserInput* _local_resolver(const_char* c_url, const_char* c_
                     filename = None
 
             if tree.LIBXML_VERSION >= 21400:
-                c_filename = <char *>tree.xmlStrdup(_xcstr(filename)) if filename is not None else NULL
+                # The input stores a copy of the URL.
+                c_filename = _cstr(filename) if filename is not None else NULL
                 c_input = xmlparser.xmlNewInputFromMemory(
                     c_filename, _xcstr(data), <size_t> python.PyBytes_GET_SIZE(data), 0)
             else:
@@ -1306,6 +1307,7 @@ cdef tree.xmlEntity* _getInternalEntityOnly(void* ctxt, const_xmlChar* name) noe
         err_func(err_context, &c_error)
 
     c_ctxt.wellFormed = 0
+    c_ctxt.disableSAX = 1
     # The entity was looked up and does not need to be freed.
     return NULL
 
@@ -1341,6 +1343,14 @@ cdef void _initSaxDocument(void* ctxt) noexcept with gil:
                 # already initialised but empty => clear
                 tree.xmlHashFree(c_doc.ids, NULL)
                 c_doc.ids = NULL
+
+
+cdef void _abortParser(xmlparser.xmlParserCtxt* c_ctxt) noexcept nogil:
+    if c_ctxt.errNo == xmlerror.XML_ERR_OK:
+        c_ctxt.errNo = xmlerror.XML_ERR_INTERNAL_ERROR
+    # stop parsing immediately
+    xmlparser.xmlStopParser(c_ctxt)
+    c_ctxt.instate = xmlparser.XML_PARSER_EOF
 
 
 ############################################################
@@ -1508,8 +1518,8 @@ cdef class _FeedParser(_BaseParser):
         else:
             xmlparser.xmlParseChunk(pctxt, NULL, 0, 1)
 
-        if (pctxt.recovery and not xmlparser.xmlCtxtIsStopped(pctxt) and
-                isinstance(context, _SaxParserContext)):
+        #if (pctxt.recovery and not xmlparser.xmlCtxtIsStopped(pctxt) and isinstance(context, _SaxParserContext)):
+        if isinstance(context, _SaxParserContext):
             # apply any left-over 'end' events
             (<_SaxParserContext>context).flushEvents()
 

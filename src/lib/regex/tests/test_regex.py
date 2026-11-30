@@ -2802,6 +2802,24 @@ xyzabc
         self.assertEqual(bool(regex.match('(?:fo){e<=1}|(?:fo){e<=2}', 'FO')),
           True)
 
+    def test_call_target_width(self):
+        for prefix, assertion in (("", "?<="), ("(?r)", "?=")):
+            with self.subTest(prefix=prefix):
+                # Neither auxiliary target consumes any of the main match.
+                pattern = regex.compile(prefix + r"(?(DEFINE)(?<a>(" +
+                  assertion + r"(?&b)(?&c)))(?<b>.{4})(?<c>.{8}))(?<n>\d+)")
+                self.assertEqual(pattern.fullmatch("5").group("n"), "5")
+                self.assertEqual(pattern.search("x5x", 1, 2).span(), (1, 2))
+
+        # The whole pattern can also have an out-of-line copy.
+        self.assertEqual(regex.findall(r"(?:(?<=(?R))x|ab)", "abx"), ["ab", "x"])
+
+        # Calling the auxiliary target still records its captures. findall
+        # must keep the public group numbering when the definition comes first.
+        pattern = regex.compile(r"(?<=(?&g))(?(DEFINE)(?<g>a))(?<x>b)")
+        self.assertEqual(pattern.search("ab").captures("g"), ["a"])
+        self.assertEqual(pattern.findall("ab ab"), [("", "b"), ("", "b")])
+
     def test_recursive(self):
         self.assertEqual(regex.search(r"(\w)(?:(?R)|(\w?))\1", "xx")[ : ],
           ("xx", "x", ""))
@@ -2929,6 +2947,28 @@ xyzabc
 
         self.assertEqual(regex.match(r"(\w+) (\w+)",
           "foo bar").expandf("{0} => {2} {1}"), "foo bar => bar foo")
+
+        # Capture objects passed to 'format' must still be usable after the
+        # call has returned.
+        saved = []
+
+        class Template(str):
+            def format(self, *args, **kwargs):
+                saved.append((args, kwargs))
+                return str.format(self, *args, **kwargs)
+
+        m = regex.match(r"(?P<x>a)(b)", "ab")
+        self.assertEqual(m.expandf(Template("{1}{2}")), "ab")
+        del m
+        args, kwargs = saved.pop()
+        self.assertEqual((str(args[1]), args[2][0], str(kwargs["x"])), ("a",
+          "b", "a"))
+
+        self.assertEqual(regex.subf(r"(?P<x>a)", Template("<{1}>"), "xax"),
+          "x<a>x")
+        args, kwargs = saved.pop()
+        self.assertEqual((str(args[0]), args[1][0], str(kwargs["x"])), ("a",
+          "a", "a"))
 
     def test_fullmatch(self):
         self.assertEqual(bool(regex.fullmatch(r"abc", "abc")), True)
@@ -4425,6 +4465,15 @@ thing
         self.assertEqual(bool(regex.compile(r"(?V1)[a&&[\PL\pL]]")), True)
         self.assertEqual(bool(regex.compile(r"(?V1)[a&&[\PL\pL]]", regex.IGNORECASE)), True)
 
+        self.assertEqual(bool(regex.fullmatch("a\u0085\xA0\u001C\u3000b", "a\u0085\xA0\u001C\u3000b", flags=regex.V0 | regex.X)), True)
+        self.assertEqual(bool(regex.fullmatch("a\u0085\xA0\u001C\u3000b", "ab", flags=regex.V0 | regex.X)), False)
+        self.assertEqual(bool(regex.fullmatch("a\u0085\xA0\u001C\u3000b", "ab", flags=regex.V1 | regex.X)), True)
+
+        # Git issue 634: VERBOSE mode ignores non-ASCII whitespace in VERSION0
+        self.assertEqual(bool(regex.fullmatch("a \t\n\r\f\vb # c", "ab", flags=regex.V0 | regex.X)), True)
+        self.assertEqual(bool(regex.fullmatch("a\xA0b", "a\xA0b", flags=regex.V0 | regex.X)), True)
+        self.assertEqual(bool(regex.fullmatch("a\xA0b", "ab", flags=regex.V1 | regex.X)), True)
+
         # PR 635: Fix out-of-bounds read in the partial-match string search
         self.assertEqual(regex.search("abcde" * 5, "xy", partial=True).span(), (2, 2))
         self.assertEqual(regex.search("(?i)" + "abcde" * 5, "xy", partial=True).span(), (2, 2))
@@ -4435,6 +4484,30 @@ thing
 
         # Git issue 636: \X splits Indic conjuncts since 2026.11.7 (GB9c never applies)
         self.assertEqual([m for m in regex.findall(r"\X", "\u0915\u094D\u0937")], ["\u0915\u094D\u0937"])
+
+        # Git issue 642: `[^a]|[^b]` matches like `[^ab]`, and negated sets miss matches next to `(?i:...)`
+        self.assertEqual(regex.findall(r'[^a]|[^b]', 'ab'), ['a', 'b'])
+        self.assertEqual(regex.findall(r'(?:[^,]|[^;])+', 'a,b;c'), ['a,b;c'])
+        self.assertEqual(regex.findall(r'(?i)(?:[^a]|[^b])+', 'AbBa'), ['AbBa'])
+        self.assertEqual(regex.findall(r'(?V1)[[^a][^b]]', 'ab'), ['a', 'b'])
+        self.assertEqual(regex.findall(r'(?V1)[[^a]||[^b]]', 'ab'), ['a', 'b'])
+        self.assertEqual(regex.findall(r'(?:[^ab]\d|(?i:e)\d)', 'A1'), ['A1'])
+        self.assertEqual(regex.findall(r'(?:(?i:e)|[^b]|\d)', 'B'), ['B'])
+        self.assertEqual(regex.findall(r'(?i:e)?[^ab]', 'A'), ['A'])
+
+        # PR 644: SEGV in Match.fuzzy_changes with BESTMATCH+POSIX: restore_best_match didn't restore total_errors
+        m = regex.search(r"(?:x*){e<=1}", "", flags=regex.BESTMATCH | regex.POSIX)
+        self.assertEqual((m.fuzzy_counts, m.fuzzy_changes), ((0, 0, 0), ([], [], [])))
+        self.assertEqual([(m.span(), m.fuzzy_counts, m.fuzzy_changes) for m in
+          regex.finditer(r"(?:x*){e<=2}", "aa", flags=regex.BESTMATCH | regex.POSIX,
+          overlapped=True)], [((0, 0), (0, 0, 0), ([], [], [])), ((1, 1), (0, 0, 0),
+          ([], [], [])), ((2, 2), (0, 0, 0), ([], [], []))])
+
+        # Git issue 650: IGNORECASE alternation like `<sc|\{\*` has no firstset since 2026.11.23, 3-4x slower
+        self.assertEqual(regex.findall(r'(?i)<sc|\{\*', '<SC {* <sC <x {x'), ['<SC', '{*', '<sC'])
+        self.assertEqual(regex.findall(r'(?i:a)|\{\*', 'A a {* b'), ['A', 'a', '{*'])
+        self.assertEqual(regex.findall(r'a|(?i:\{x)', 'A a {X {x'), ['a', '{X', '{x'])
+        self.assertEqual(regex.findall('(?i)\u212A|\\{\\*', 'k K \u212A {*'), ['k', 'K', '\u212A', '{*'])
 
     def test_fuzzy_ext(self):
         self.assertEqual(bool(regex.fullmatch(r'(?r)(?:a){e<=1:[a-z]}', 'e')),
@@ -4560,6 +4633,107 @@ thing
         ['\r\n', '\n', '\x0B', '\f', '\r', '\x85', '\u2028', '\u2029'])
       self.assertEqual(regex.findall(br'\R', b'\r\n\n\x0B\f\r\x85'), [b'\r\n',
         b'\n', b'\x0B', b'\f', b'\r'])
+
+    def test_findall_repeated_group(self):
+        self.assertEqual(regex.findall(r"(a)+", "aa"), ['a'])
+        self.assertEqual(regex.findall(r"(a)+?", "aa"), ['a', 'a'])
+        self.assertEqual(regex.findall(r"(a){2}", "aa"), ['a'])
+        self.assertEqual(regex.findall(r"(a){1,2}", "aa"), ['a'])
+        self.assertEqual(regex.findall(r"(a|b)+", "ab"), ['b'])
+        self.assertEqual(regex.findall(r"(a)+(b)", "ab"), [('a', 'b')])
+
+    def test_shared_iterators(self):
+        # A scanner or splitter can be shared across threads.
+        import threading
+
+        def consume(it, results):
+            for item in it:
+                results.append(item)
+
+        def run(make_iter):
+            it = make_iter()
+            results = []
+
+            threads = [threading.Thread(target=consume, args=(it, results))
+              for _ in range(8)]
+
+            for t in threads:
+                t.start()
+
+            for t in threads:
+                t.join()
+
+            return results
+
+        for text in [("abcdefghij" * 40 + ";") * 200,
+          bytearray(b"abcdefghij" * 40 + b";") * 200]:
+            pattern = r"(\w)+;" if isinstance(text, str) else br"(\w)+;"
+            sep = ";" if isinstance(text, str) else b";"
+            expected = [m.span() for m in regex.finditer(pattern, text)]
+
+            for _ in range(10):
+                results = run(lambda: regex.finditer(pattern, text))
+                self.assertEqual(sorted(m.span() for m in results), expected)
+
+                results = run(lambda: regex.splititer(sep, text))
+                self.assertEqual(len(results), 201)
+
+    def test_sparse_repeat_checkpoints_define_and_reuse(self):
+        # Exercise sparse active-repeat checkpoints with many dormant repeats in
+        # (?(DEFINE)...), nested subroutine calls, backtracking, guard resets,
+        # (*PRUNE), reverse matching, and cached RE_State.repeats reuse.
+        unused_defs = "".join(f"(?<u{i}>(?:a+|b*){{1,3}})" for i in range(600))
+        pattern_src = (
+            f"(?(DEFINE){unused_defs}"
+            r"(?<word>[a-z]+)"
+            r"(?<item>(?&word)(?:-(?&word))*)"
+            r"(?<nested>\((?:[^()]+|(?&nested))*\))"
+            r")"
+            r"(?P<head>(?&item))(?:\s+(?P<group>(?&nested))|\s+(?P<tail>(?:x+|y+){1,4})z)"
+        )
+        pat = regex.compile(pattern_src)
+
+        samples = [
+            "alpha-beta (one (two three) four)",
+            "gamma-delta xxxyyz",
+            "no-match-here " + ("plain " * 40),
+            "epsilon-zeta ((a)(b-c)) trailing",
+            "theta xxyz",
+        ]
+        for _ in range(3):
+            results = [
+                [(m.span(), m.group("head"), m.group("group"), m.group("tail")) for m in pat.finditer(s)]
+                for s in samples
+            ]
+            self.assertEqual(
+                results,
+                [
+                    [((0, 33), "alpha-beta", "(one (two three) four)", None)],
+                    [((0, 18), "gamma-delta", None, "xxxyy")],
+                    [],
+                    [((0, 23), "epsilon-zeta", "((a)(b-c))", None)],
+                    [((0, 10), "theta", None, "xxy")],
+                ],
+            )
+
+        guard_pat = regex.compile(
+            f"(?(DEFINE){unused_defs}"
+            r"(?<opt>(?:a?)*)"
+            r"(?<rec>(?:b+(?&rec)?|c+))"
+            r")"
+            r"(?P<g1>(?&opt))(?P<g2>(?&rec))(?:\s+(*PRUNE)(?P<g3>(?&rec))|d)"
+        )
+        m = guard_pat.search("aabbb ccc")
+        self.assertIsNotNone(m)
+        self.assertEqual((m.group("g1"), m.group("g2"), m.group("g3")), ("aa", "bbb", "ccc"))
+        m2 = guard_pat.search("aabbd")
+        self.assertIsNotNone(m2)
+        self.assertEqual((m2.group("g1"), m2.group("g2"), m2.group("g3")), ("aa", "bb", None))
+
+        rev_pat = regex.compile(
+            f"(?r)(?(DEFINE){unused_defs}(?<num>[0-9]+(?:\\.[0-9]+)*))(?P<n>(?&num))"
+        )
+        self.assertEqual([m.group("n") for m in rev_pat.finditer("a 1.2 b 34.56 c")], ["34.56", "1.2"])
 
 def test_main():
     unittest.main(verbosity=2)
