@@ -1084,14 +1084,21 @@ def parse_common(source, info):
     "Parses a common groups branch."
     # Capture group numbers in different branches can reuse the group numbers.
     initial_group_count = info.group_count
+    # The group numbers used so far in the current branch.
+    outer_branch_groups = info.branch_groups
+    info.branch_groups = set(outer_branch_groups)
     branches = [parse_sequence(source, info)]
     final_group_count = info.group_count
+    used_groups = info.branch_groups
     while source.match("|"):
         info.group_count = initial_group_count
+        info.branch_groups = set(outer_branch_groups)
         branches.append(parse_sequence(source, info))
         final_group_count = max(final_group_count, info.group_count)
+        used_groups |= info.branch_groups
 
     info.group_count = final_group_count
+    info.branch_groups = outer_branch_groups | used_groups
     source.expect(")")
 
     if len(branches) == 1:
@@ -2033,7 +2040,7 @@ class ZeroWidthBase(RegexBase):
 
     def dump(self, indent, reverse):
         print("{}{} {}{}".format(INDENT * indent, self._op_name,
-          POS_TEXT[self.positive], ["", " ASCII"][self.encoding]))
+          POS_TEXT[self.positive], ["", " ASCII", " UNICODE"][self.encoding]))
 
     def max_width(self):
         return 0
@@ -2570,7 +2577,24 @@ class CallGroup(RegexBase):
         raise error("group reference not allowed", self.pattern, self.position)
 
     def _compile(self, reverse, fuzzy):
-        return [(OP.GROUP_CALL, self.call_ref)]
+        # This call might be in a copy of a group that was made for a call with
+        # different features, in which case it must call a group with the
+        # features of that copy.
+        key = self.group, reverse, fuzzy
+        ref = self.info.call_refs.get(key)
+        if ref is None:
+            # There isn't a group with these features yet, so we'll need to
+            # make a copy of it.
+            ref = len(self.info.call_refs)
+            self.info.call_refs[key] = ref
+            if self.group == 0:
+                group = CallRef(ref, self.info.parsed)
+            else:
+                group = self.info.defined_groups[self.group][0]
+
+            self.info.additional_groups.append((group, reverse, fuzzy))
+
+        return [(OP.GROUP_CALL, ref)]
 
     def dump(self, indent, reverse):
         print("{}GROUP_CALL {}".format(INDENT * indent, self.group))
@@ -3372,7 +3396,7 @@ class Property(RegexBase):
         name, value = prop[0], prop[1][self.value & 0xFFFF]
         print("{}PROPERTY {} {}:{}{}{}".format(INDENT * indent,
           POS_TEXT[self.positive], name, value, CASE_TEXT[self.case_flags],
-          ["", " ASCII"][self.encoding]))
+          ["", " ASCII", " UNICODE"][self.encoding]))
 
     def matches(self, ch):
         return _regex.has_property_value(self.value, ch) == self.positive
@@ -3938,7 +3962,7 @@ class SetUnion(SetBase):
             if isinstance(m, SetUnion) and m.positive:
                 # Union in union.
                 items.extend(m.items)
-            elif isinstance(m, AnyAll):
+            elif isinstance(m, AnyAll) and self.positive:
                 return AnyAll()
             else:
                 items.append(m)
@@ -3953,10 +3977,14 @@ class SetUnion(SetBase):
             elif isinstance(m, Character) and not m.positive:
                 nonmatch_characters.add(m.value)
 
-        if properties[0] & properties[1]:
-            return AnyAll()
-        if len(nonmatch_characters) > 1:
-            return AnyAll()
+        # The union covers every character if it contains a property and
+        # its complement, or 2 different non-matching characters. A negated
+        # set then matches nothing, so leave it for the matcher.
+        if self.positive:
+            if properties[0] & properties[1]:
+                return AnyAll()
+            if len(nonmatch_characters) > 1:
+                return AnyAll()
 
         if len(items) == 1:
             i = items[0]
@@ -3992,8 +4020,13 @@ class SetUnion(SetBase):
                 flags |= POSITIVE_OP
             if len(values) == 1:
                 code.append((OP.CHARACTER, flags, values[0]))
-            else:
+            elif positive:
                 code.append((OP.STRING, flags, len(values)) + tuple(values))
+            else:
+                # A non-matching STRING member means 'none of these
+                # characters', not the union of the negations.
+                for value in values:
+                    code.append((OP.CHARACTER, flags, value))
 
         for m in others:
             code.extend(m.compile())
@@ -4406,6 +4439,7 @@ class Info:
         self.named_lists_used = {}
         self.open_groups = []
         self.open_group_count = {}
+        self.branch_groups = set()
         self.defined_groups = {}
         self.group_calls = []
         self.private_groups = {}
@@ -4415,6 +4449,10 @@ class Info:
         if group is None:
             while True:
                 self.group_count += 1
+                # Don't reuse a group number that's already used in this
+                # branch of a branch reset.
+                if self.group_count in self.branch_groups:
+                    continue
                 if name is None or self.group_count not in self.group_name:
                     break
 
@@ -4422,6 +4460,8 @@ class Info:
             if name:
                 self.group_index[name] = group
                 self.group_name[group] = name
+
+        self.branch_groups.add(group)
 
         if group in self.open_groups:
             # We have a nested named group. We'll assign it a private group
@@ -4491,6 +4531,7 @@ def _check_group_features(info, parsed):
 
     info.call_refs = call_refs
     info.additional_groups = additional_groups
+    info.parsed = parsed
 
 def _get_required_string(parsed, flags):
     "Gets the required string and related info of a parsed pattern."
@@ -4523,6 +4564,7 @@ class Scanner:
             # Parse the regular expression.
             source = Source(phrase)
             info = Info(flags, source.char_type)
+            source.use_unicode_space(bool(info.flags & VERSION1))
             source.ignore_space = bool(info.flags & VERBOSE)
             parsed = _parse_pattern(source, info)
             if not source.at_end():

@@ -1661,6 +1661,16 @@ class RegexTests(unittest.TestCase):
         self.assertEqual(regex.match(r"(?|(?<a>a)(?<b>b)|(c)(?<a>d))(e)",
           "cde").capturesdict(), {"a": ["c", "d"], "b": []})
 
+        # Git issue 425: Mixing named and numbered groups inside a branch reset
+        self.assertEqual(regex.match(r"(?|(?<bug>xxx)(!)|(?<bug>BUG)(!))",
+          "BUG!").groups(), ("BUG", "!"))
+        self.assertEqual(regex.match(r"(?|(?<bug>xxx)(!)|(?<bug>BUG)(!))",
+          "BUG!").groupdict(), {"bug": "BUG"})
+        self.assertEqual(regex.match(r"(?|(?<a>x)(y)|(?<a>z)(w))",
+          "zw").groups(), ("z", "w"))
+        self.assertEqual(regex.match(r"(?|(?<n>x)(?|(a)|(b))|(?<n>y)(?|(a)|(b)))",
+          "yb").groups(), ("y", "b"))
+
     def test_set(self):
         self.assertEqual(regex.match(r"[a]", "a").span(), (0, 1))
         self.assertEqual(regex.match(r"(?i)[a]", "A").span(), (0, 1))
@@ -4473,6 +4483,11 @@ thing
         self.assertEqual(bool(regex.fullmatch("a \t\n\r\f\vb # c", "ab", flags=regex.V0 | regex.X)), True)
         self.assertEqual(bool(regex.fullmatch("a\xA0b", "a\xA0b", flags=regex.V0 | regex.X)), True)
         self.assertEqual(bool(regex.fullmatch("a\xA0b", "ab", flags=regex.V1 | regex.X)), True)
+        scanner = regex.Scanner([("a\xa0b", lambda s, t: t)], flags=regex.V0 | regex.X)
+        self.assertEqual(scanner.scan("a\xa0b"), (["a\xa0b"], ""))
+        self.assertEqual(scanner.scan("ab"), ([], "ab"))
+        scanner = regex.Scanner([("a\xa0b", lambda s, t: t)], flags=regex.V1 | regex.X)
+        self.assertEqual(scanner.scan("ab"), (["ab"], ""))
 
         # PR 635: Fix out-of-bounds read in the partial-match string search
         self.assertEqual(regex.search("abcde" * 5, "xy", partial=True).span(), (2, 2))
@@ -4508,6 +4523,30 @@ thing
         self.assertEqual(regex.findall(r'(?i:a)|\{\*', 'A a {* b'), ['A', 'a', '{*'])
         self.assertEqual(regex.findall(r'a|(?i:\{x)', 'A a {X {x'), ['a', '{X', '{x'])
         self.assertEqual(regex.findall('(?i)\u212A|\\{\\*', 'k K \u212A {*'), ['k', 'K', '\u212A', '{*'])
+
+        # SEGV when a group in a fuzzy section that itself calls a group is called from outside the fuzzy section
+        self.assertEqual(regex.search(r'(?:(?<p>\((?:[^()]|(?&p))*\))){e<=1}=(?&p)', '(a)=(b'), None)
+        self.assertEqual(regex.search(r'(?:(?<a>\d)(?<b>-(?&a))){e<=1} (?&b)', '1-2 -x'), None)
+        self.assertEqual(regex.search(r'(?:(?<a>\d)(?<b>-(?&a))){e<=1} (?&b)', '1-2 -3').span(), (0, 6))
+        self.assertEqual(regex.search(r'(?:(?<p>a(?&p)?b)){e<=1}c(?&p)', 'abcaabb').span(), (0, 7))
+        self.assertEqual(regex.search(r'(?:(?<p>a(?&p)?b)){e<=1}c(?&p)', 'abcaxbb'), None)
+        m = regex.search(r'(?r)(?:(?<p>a(?&p)?b)){e<=1}c(?&p)', 'axbcaabb')
+        self.assertEqual((m.span(), m.fuzzy_counts), ((1, 8), (1, 0, 0)))
+        m = regex.search(r'(?:(?<p>a(?R)?b)){s<=1}|c(?&p)', 'xxcaxb')
+        self.assertEqual((m.span(), m.fuzzy_counts), ((3, 5), (1, 0, 0)))
+
+        # A negated set that covers every character matched every character
+        self.assertEqual(regex.findall(r'[^\d\D]', 'a1 '), [])
+        self.assertEqual(regex.findall(r'[^\w\W]', 'a1 '), [])
+        self.assertEqual(regex.findall(r'[^\s\S]', 'a1 '), [])
+        self.assertEqual(regex.findall(r'[^\p{L}\P{L}]', 'a1 '), [])
+        self.assertEqual(regex.findall(r'(?i)[^\d\D]', 'a1 '), [])
+        self.assertEqual(regex.findall(r'(?V1)[^[\d\D]a]', 'a1 '), [])
+        self.assertEqual(regex.findall(r'(?V1)[^[^a][^b]]', 'ab1'), [])
+        self.assertEqual(regex.findall(r'(?V1)[^[^a][^b]||\d]', 'ab1'), [])
+        self.assertEqual(regex.findall(r'(?V1)[^[^a]b]', 'ab1'), ['a'])
+        self.assertEqual(regex.findall(r'[\d\D]', 'a1'), ['a', '1'])
+        self.assertEqual(regex.findall(r'(?V1)[[^a][^b]]', 'ab'), ['a', 'b'])
 
     def test_fuzzy_ext(self):
         self.assertEqual(bool(regex.fullmatch(r'(?r)(?:a){e<=1:[a-z]}', 'e')),
