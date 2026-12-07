@@ -33,7 +33,7 @@ __all__ = [
 
 PKCS12PrivateKeyTypes = typing.Union[
     rsa.RSAPrivateKey,
-    dsa.DSAPrivateKey,
+    dsa._DSAPrivateKey,
     ec.EllipticCurvePrivateKey,
     ed25519.Ed25519PrivateKey,
     ed448.Ed448PrivateKey,
@@ -54,7 +54,7 @@ class PKCS12KeyAndCertificates:
             key,
             (
                 rsa.RSAPrivateKey,
-                dsa.DSAPrivateKey,
+                dsa._DSAPrivateKey,
                 ec.EllipticCurvePrivateKey,
                 ed25519.Ed25519PrivateKey,
                 ed448.Ed448PrivateKey,
@@ -124,6 +124,7 @@ def serialize_java_truststore(
     certs: Iterable[PKCS12Certificate],
     encryption_algorithm: serialization.KeySerializationEncryption,
 ) -> bytes:
+    certs = list(certs)
     if not certs:
         raise ValueError("You must supply at least one cert")
 
@@ -149,7 +150,7 @@ def serialize_key_and_certificates(
         key,
         (
             rsa.RSAPrivateKey,
-            dsa.DSAPrivateKey,
+            dsa._DSAPrivateKey,
             ec.EllipticCurvePrivateKey,
             ed25519.Ed25519PrivateKey,
             ed448.Ed448PrivateKey,

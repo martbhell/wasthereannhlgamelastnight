@@ -75,17 +75,6 @@ if es is not None:  # pragma: NO COVER
     _ALGORITHM_TO_VERIFIER_CLASS["ES384"] = es.EsVerifier  # type: ignore
 
 
-def _validate_universe_domain(universe_domain):
-    """Raises if the universe domain passed to ``with_universe_domain`` is empty.
-
-    Raises:
-        google.auth.exceptions.InvalidValue: If the universe domain is None,
-            empty, or whitespace-only.
-    """
-    if not universe_domain or not universe_domain.strip():
-        raise exceptions.InvalidValue("Universe domain cannot be empty.")
-
-
 def encode(signer, payload, header=None, key_id=None):
     """Make a signed JWT.
 
@@ -405,7 +394,7 @@ class Credentials(
         additional_claims=None,
         token_lifetime=_DEFAULT_TOKEN_LIFETIME_SECS,
         quota_project_id=None,
-        universe_domain=google.auth.credentials.DEFAULT_UNIVERSE_DOMAIN,
+        universe_domain=None,
     ):
         """
         Args:
@@ -430,9 +419,7 @@ class Credentials(
         self._audience = audience
         self._token_lifetime = token_lifetime
         self._quota_project_id = quota_project_id
-        self._universe_domain = (
-            universe_domain or google.auth.credentials.DEFAULT_UNIVERSE_DOMAIN
-        )
+        self._universe_domain = universe_domain or None
 
         if additional_claims is None:
             additional_claims = {}
@@ -458,9 +445,7 @@ class Credentials(
         kwargs.setdefault("subject", info["client_email"])
         kwargs.setdefault("issuer", info["client_email"])
         if not kwargs.get("universe_domain"):
-            kwargs["universe_domain"] = info.get(
-                "universe_domain", google.auth.credentials.DEFAULT_UNIVERSE_DOMAIN
-            )
+            kwargs["universe_domain"] = info.get("universe_domain")
         return cls(signer, **kwargs)
 
     @classmethod
@@ -529,10 +514,8 @@ class Credentials(
         kwargs.setdefault("issuer", credentials.signer_email)
         kwargs.setdefault("subject", credentials.signer_email)
         if not kwargs.get("universe_domain"):
-            kwargs["universe_domain"] = getattr(
-                credentials,
-                "universe_domain",
-                google.auth.credentials.DEFAULT_UNIVERSE_DOMAIN,
+            kwargs["universe_domain"] = (
+                google.auth.credentials._get_explicit_universe_domain(credentials)
             )
         jwt_creds = cls(credentials.signer, audience=audience, **kwargs)
 
@@ -605,7 +588,7 @@ class Credentials(
 
     @_helpers.copy_docstring(google.auth.credentials.CredentialsWithUniverseDomain)
     def with_universe_domain(self, universe_domain):
-        _validate_universe_domain(universe_domain)
+        _helpers.validate_universe_domain(universe_domain)
         cred = self.__class__(
             self._signer,
             issuer=self._issuer,
@@ -727,7 +710,7 @@ class OnDemandCredentials(
         token_lifetime=_DEFAULT_TOKEN_LIFETIME_SECS,
         max_cache_size=_DEFAULT_MAX_CACHE_SIZE,
         quota_project_id=None,
-        universe_domain=google.auth.credentials.DEFAULT_UNIVERSE_DOMAIN,
+        universe_domain=None,
     ):
         """
         Args:
@@ -752,9 +735,7 @@ class OnDemandCredentials(
         self._subject = subject
         self._token_lifetime = token_lifetime
         self._quota_project_id = quota_project_id
-        self._universe_domain = (
-            universe_domain or google.auth.credentials.DEFAULT_UNIVERSE_DOMAIN
-        )
+        self._universe_domain = universe_domain or None
 
         if additional_claims is None:
             additional_claims = {}
@@ -781,9 +762,7 @@ class OnDemandCredentials(
         kwargs.setdefault("subject", info["client_email"])
         kwargs.setdefault("issuer", info["client_email"])
         if not kwargs.get("universe_domain"):
-            kwargs["universe_domain"] = info.get(
-                "universe_domain", google.auth.credentials.DEFAULT_UNIVERSE_DOMAIN
-            )
+            kwargs["universe_domain"] = info.get("universe_domain")
         return cls(signer, **kwargs)
 
     @classmethod
@@ -848,10 +827,8 @@ class OnDemandCredentials(
         kwargs.setdefault("issuer", credentials.signer_email)
         kwargs.setdefault("subject", credentials.signer_email)
         if not kwargs.get("universe_domain"):
-            kwargs["universe_domain"] = getattr(
-                credentials,
-                "universe_domain",
-                google.auth.credentials.DEFAULT_UNIVERSE_DOMAIN,
+            kwargs["universe_domain"] = (
+                google.auth.credentials._get_explicit_universe_domain(credentials)
             )
         return cls(credentials.signer, **kwargs)
 
@@ -899,7 +876,7 @@ class OnDemandCredentials(
 
     @_helpers.copy_docstring(google.auth.credentials.CredentialsWithUniverseDomain)
     def with_universe_domain(self, universe_domain):
-        _validate_universe_domain(universe_domain)
+        _helpers.validate_universe_domain(universe_domain)
         return self.__class__(
             self._signer,
             issuer=self._issuer,
