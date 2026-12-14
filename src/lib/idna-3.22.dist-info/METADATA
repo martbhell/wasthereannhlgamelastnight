@@ -1,6 +1,6 @@
 Metadata-Version: 2.5
 Name: idna
-Version: 3.21
+Version: 3.22
 Summary: Internationalized Domain Names in Applications (IDNA)
 Author-email: Kim Davies <kim+pypi@gumleaf.org>
 Requires-Python: >=3.10
