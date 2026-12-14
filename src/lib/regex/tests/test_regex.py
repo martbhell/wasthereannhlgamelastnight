@@ -3131,6 +3131,59 @@ xyzabc
         self.assertEqual(regex.match(r'[a-z]*4R$', '4a', partial=True), None)
         self.assertEqual(regex.match(r'[a-z]*4R$', 'a44', partial=True), None)
 
+        # Git issue 661: Partial match inside lookaround or conditional leaves state->slice_start = 0, corrupting Match.pos and reverse Match.span()
+        m = regex.compile(r"(?r)(?<=ab)x").search("bx", 1, 2, partial=True)
+        self.assertEqual((m.pos, m.endpos), (1, 2))
+        self.assertEqual(m.span(), (1, 2))
+        self.assertEqual(m.group(0), 'x')
+
+        m = regex.compile(r"(?=ab)a").search("xa", 1, 2, partial=True)
+        self.assertEqual((m.pos, m.endpos), (1, 2))
+        self.assertEqual(m.span(), (1, 2))
+        self.assertEqual(m.group(0), 'a')
+
+        m = regex.compile(r"(?(?=ab)a|c)").search("xa", 1, 2, partial=True)
+        self.assertEqual((m.pos, m.endpos), (1, 2))
+        self.assertEqual(m.span(), (1, 2))
+        self.assertEqual(m.group(0), 'a')
+
+        # This one is problematic. It's unclear what the behaviour should be.
+        # m = regex.compile(r"(?r)(?(?<=ab)x|c)").search("bx", 1, 2, partial=True)
+        # self.assertEqual((m.pos, m.endpos), (1, 1))
+        # self.assertEqual(m.span(), (1, 1))
+        # self.assertEqual(m.group(0), '')
+
+        # A greedy single-character repeat followed by a full-case-folded
+        # string assumed that the text matched by the string was as long as
+        # the folded string, so it hung when it was shorter, e.g. "\xDF"
+        # matching "ss".
+        self.assertEqual(regex.search(r'(?if).+ss', 'a\xDFb').span(), (0, 2))
+        self.assertEqual(regex.search(r'(?if).+ss', 'a\xDF').span(), (0, 2))
+        self.assertEqual(regex.search(r'(?if).*ss', '\xDFb').span(), (0, 1))
+        self.assertEqual(regex.search(r'(?if)[^x]+ss', 'a\xDFb').span(), (0,
+          2))
+        self.assertEqual(regex.search(r'(?if).+st', 'a\uFB06b').span(), (0,
+          2))
+        self.assertEqual(regex.search(r'(?if)\w{2,}ss', 'cb\xDFa').span(), (0,
+          3))
+        self.assertEqual(regex.search(r'(?if).+ss', 'a\xDFssb').span(), (0,
+          4))
+        self.assertEqual(regex.search(r'(?ifr)ss.+', 'b\xDFa').span(), (1, 3))
+        self.assertEqual(regex.search(r'(?ifr)ss.+', '\xDFa').span(), (0, 2))
+
+        # search_start() could return without setting the start position when
+        # it couldn't look ahead past the end of the slice, or when the
+        # look-ahead for a full-case-folded string was partial. The match then
+        # started at an uninitialised position (crash or garbage span).
+        m = regex.search(r'(?ifr)F(?s:.){2,}', '', partial=True)
+        self.assertEqual((m.span(), m.partial), ((0, 0), True))
+        m = regex.search(r'(?s).{2,}', '', partial=True)
+        self.assertEqual((m.span(), m.partial), ((0, 0), True))
+        m = regex.search(r'(?if)ff(.{2,4})sst\xDFs', '\u02BCS\uFB00', pos=2,
+          endpos=3, partial=True)
+        self.assertEqual((m.span(), m.partial), ((2, 3), True))
+        self.assertEqual(regex.search(r'(?sr)(?:ab){e<=1}.', ''), None)
+
     def test_hg_bugs(self):
         # Hg issue 28: regex.compile("(?>b)") causes "TypeError: 'Character'
         # object is not subscriptable"
@@ -4534,6 +4587,21 @@ thing
         self.assertEqual((m.span(), m.fuzzy_counts), ((1, 8), (1, 0, 0)))
         m = regex.search(r'(?:(?<p>a(?R)?b)){s<=1}|c(?&p)', 'xxcaxb')
         self.assertEqual((m.span(), m.fuzzy_counts), ((3, 5), (1, 0, 0)))
+
+        # A repeated body that can match an empty string used to repeat
+        # indefinitely (until MemoryError) when a fuzzy error inside it was
+        # tried and then backtracked.
+        self.assertEqual(regex.fullmatch(r'(?:(?:a?)+){e<=1}', 'bb'), None)
+        self.assertEqual(regex.fullmatch(r'(?:(?:a?)+?){e<=1}', 'bb'), None)
+        self.assertEqual(regex.fullmatch(r'(?:(?:a|)+){e<=1}', 'bb'), None)
+        self.assertEqual(regex.fullmatch(r'(?:(?:a?)*){d<=1}', 'bb'), None)
+        self.assertEqual(regex.fullmatch(r'(?:(?:a?)+){e<=2}', 'bbb'), None)
+        m = regex.fullmatch(r'(?:(?:a?)+){i<=1}', 'b')
+        self.assertEqual((m.span(), m.fuzzy_counts), ((0, 1), (0, 1, 0)))
+        m = regex.fullmatch(r'(?:(?:a?)+){e<=2}', 'bb')
+        self.assertEqual((m.span(), m.fuzzy_counts), ((0, 2), (2, 0, 0)))
+        m = regex.search(r'(?:(?:a?)+){i<=1}x', 'bbxb')
+        self.assertEqual((m.span(), m.fuzzy_counts), ((1, 3), (0, 1, 0)))
 
         # A negated set that covers every character matched every character
         self.assertEqual(regex.findall(r'[^\d\D]', 'a1 '), [])
