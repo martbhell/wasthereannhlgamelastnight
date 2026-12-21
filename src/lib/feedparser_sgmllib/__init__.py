@@ -10,7 +10,10 @@
 
 
 import _markupbase
+import collections
 import re
+import string
+import sys
 import typing as t
 
 from ._compat import StringIO
@@ -32,7 +35,7 @@ charref = re.compile("&#([0-9]+|[xX][0-9a-fA-F]+);")
 
 starttagopen = re.compile("<[>a-zA-Z]")
 shorttagopen = re.compile("<[a-zA-Z][-.a-zA-Z0-9]*/")
-shorttag = re.compile("<([a-zA-Z][-.a-zA-Z0-9]*)/([^/]*)/")
+shorttag = re.compile("<([a-zA-Z][-.a-zA-Z0-9]*)/([^/<>]*)/")
 piclose = re.compile(">")
 endbracket = re.compile("[<>]")
 tagfind = re.compile("[a-zA-Z][-_.:a-zA-Z0-9]*")
@@ -40,6 +43,12 @@ attrfind = re.compile(
     r"\s*([a-zA-Z_][-:.a-zA-Z_0-9]*)[$]?(\s*=\s*"
     r'(\'[^\']*\'|"[^"]*"|[][\-a-zA-Z0-9./,:;+*%?!&$\(\)_#=~\'"@]*))?'
 )
+
+
+# `str.lower()` also folds non-ASCII characters into ASCII ones
+# (for example, KELVIN SIGN becomes "k").
+# This translation table ensures ASCII-only lowercasing of end tags.
+_ascii_lowercase = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 class SGMLParseError(RuntimeError):
@@ -64,9 +73,11 @@ class SGMLParser(_markupbase.ParserBase):
     # Definition of entities -- derived classes may override
     entity_or_charref = re.compile("&(?:([a-zA-Z][-.a-zA-Z0-9]*)|#([0-9]+))(;?)")
 
-    def __init__(self, verbose: bool = False) -> None:
+    def __init__(self) -> None:
         """Initialize and reset this instance."""
-        self.verbose = verbose
+
+        super().__init__()
+        super().reset()
 
         # These variables help guard against quadratic CPU usage behavior
         # without significantly increasing memory usage.
@@ -89,19 +100,37 @@ class SGMLParser(_markupbase.ParserBase):
         self._pending = StringIO()
         self._retry_at = 0
 
-        self.reset()
+        # An extension for the DOCTYPE scanner.
+        self._decl_otherchars = "="
 
-    def reset(self) -> None:
-        """Reset this instance. Loses all unprocessed data."""
+        # Copy the class attribute so that changes to one instance's
+        # entity definitions don't affect other instances.
+        self.entitydefs = dict(type(self).entitydefs)
+
         self.__starttag_text: str | None = None
-        self._rawdata = ""
-        self._pending = StringIO()
-        self._retry_at = 0
-        self.stack: list[str] = []
+        self._stack: list[str] = []
+        # The number of times each tag appears in `self._stack`.
+        # This avoids scanning the whole stack to find out whether a tag is open.
+        self._stack_counts: collections.Counter[str] = collections.Counter()
         self.lasttag = "???"
         self.nomoretags = 0
         self.literal = 0
+
+    def reset(self) -> None:
+        """Reset this instance. Loses all unprocessed data."""
+
         super().reset()
+
+        self._rawdata = ""
+        self._pending = StringIO()
+        self._retry_at = 0
+
+        self.__starttag_text = None
+        self._stack = []
+        self._stack_counts = collections.Counter()
+        self.lasttag = "???"
+        self.nomoretags = 0
+        self.literal = 0
 
     @property
     def rawdata(self) -> str:
@@ -288,8 +317,94 @@ class SGMLParser(_markupbase.ParserBase):
             self._retry_at = 0
         # XXX if end: check for empty stack
 
-    # Extensions for the DOCTYPE scanner:
-    _decl_otherchars = "="
+    def parse_declaration(self, i: int) -> int:
+        # The stdlib sets `_decl_otherchars` to an empty string for each DOCTYPE
+        # and never restores it,
+        # which makes later declarations containing "=" raise an error.
+        try:
+            return super().parse_declaration(i)
+        finally:
+            self._decl_otherchars = "="
+
+    # The stdlib versions of the next two methods copy `rawdata[j:]`
+    # while scanning each `<!ELEMENT` declaration
+    # and each `<!ATTLIST` declaration with an enumerated type or a `#` constraint.
+    # That is quadratic CPU usage for large DOCTYPE internal subsets.
+    # These versions use `str.find()` and indexing instead.
+
+    if t.TYPE_CHECKING:
+        # The typeshed stubs for `_markupbase` omit this method.
+        def _scan_name(self, i: int, declstartpos: int) -> tuple[str | None, int]: ...
+
+    # Scan past an `<!ELEMENT` declaration.
+    def _parse_doctype_element(self, i: int, declstartpos: int) -> int:
+        name, j = self._scan_name(i, declstartpos)
+        if j == -1:
+            return -1
+        # The content model is not parsed; skip ahead to the closing '>'.
+        end = self.rawdata.find(">", j)
+        if end == -1:
+            return -1
+        return end + 1
+
+    # Scan past an `<!ATTLIST` declaration.
+    def _parse_doctype_attlist(self, i: int, declstartpos: int) -> int:
+        rawdata = self.rawdata
+        n = len(rawdata)
+        name, j = self._scan_name(i, declstartpos)
+        c = rawdata[j : j + 1]
+        if c == "":
+            return -1
+        if c == ">":
+            return j + 1
+        while True:
+            # Scan a series of attribute descriptions.
+            # This is simplified; each description is
+            # `name type [value] [#constraint]`.
+            name, j = self._scan_name(j, declstartpos)
+            if j < 0:
+                return j
+            c = rawdata[j : j + 1]
+            if c == "":
+                return -1
+            if c == "(":
+                # This is an enumerated type, so look for the closing ')'.
+                close = rawdata.find(")", j)
+                if close == -1:
+                    return -1
+                j = close + 1
+                while rawdata[j : j + 1].isspace():
+                    j = j + 1
+                if j >= n:
+                    # The buffer ends here, so the declaration is incomplete.
+                    return -1
+            else:
+                name, j = self._scan_name(j, declstartpos)
+            c = rawdata[j : j + 1]
+            if not c:
+                return -1
+            if c in "'\"":
+                m = _markupbase._declstringlit_match(rawdata, j)  # type: ignore[attr-defined]
+                if m:
+                    j = m.end()
+                else:
+                    return -1
+                c = rawdata[j : j + 1]
+                if not c:
+                    return -1
+            if c == "#":
+                if j + 1 == n:
+                    # The buffer ends after the '#', so the declaration is incomplete.
+                    return -1
+                name, j = self._scan_name(j + 1, declstartpos)
+                if j < 0:
+                    return j
+                c = rawdata[j : j + 1]
+                if not c:
+                    return -1
+            if c == ">":
+                # The declaration is complete.
+                return j + 1
 
     # Internal -- parse processing instr, return length or -1 if not terminated
     def parse_pi(self, i: int) -> int:
@@ -312,14 +427,10 @@ class SGMLParser(_markupbase.ParserBase):
         self.__starttag_text = None
         start_pos = i
         rawdata = self.rawdata
-        if shorttagopen.match(rawdata, i):
+        if shorttagopen.match(rawdata, i) and (match := shorttag.match(rawdata, i)):
             # SGML shorthand: <tag/data/ == <tag>data</tag>
             # XXX Can data contain &... (entity or char refs)?
-            # XXX Can data contain < or > (tag characters)?
             # XXX Can there be whitespace before the first /?
-            match = shorttag.match(rawdata, i)
-            if not match:
-                return -1
             tag, data = match.group(1, 2)
             self.__starttag_text = f"<{tag}/"
             tag = tag.lower()
@@ -387,7 +498,7 @@ class SGMLParser(_markupbase.ParserBase):
         if not match:
             return -1
         j = match.start(0)
-        tag = rawdata[i + 2 : j].strip().lower()
+        tag = rawdata[i + 2 : j].strip().translate(_ascii_lowercase)
         if rawdata[j] == ">":
             j = j + 1
         self.finish_endtag(tag)
@@ -416,7 +527,11 @@ class SGMLParser(_markupbase.ParserBase):
                 self.handle_starttag(tag, method, attrs)
                 return 0
         else:
-            self.stack.append(tag)
+            # Interning makes repeated tags share one string object
+            # instead of each stack entry holding its own copy.
+            tag = sys.intern(tag)
+            self._stack.append(tag)
+            self._stack_counts[tag] += 1
             self.handle_starttag(tag, method, attrs)
             return 1
 
@@ -425,12 +540,12 @@ class SGMLParser(_markupbase.ParserBase):
         if (match := tagfind.match(tag)) is not None:
             tag = match.group(0)
         if not tag:
-            found = len(self.stack) - 1
+            found = len(self._stack) - 1
             if found < 0:
                 self.unknown_endtag(tag)
                 return
         else:
-            if tag not in self.stack:
+            if tag not in self._stack_counts:
                 try:
                     getattr(self, "end_" + tag)
                 except AttributeError:
@@ -438,19 +553,22 @@ class SGMLParser(_markupbase.ParserBase):
                 else:
                     self.report_unbalanced(tag)
                 return
-            found = len(self.stack)
-            for i, stack_tag in enumerate(reversed(self.stack)):
+            found = len(self._stack)
+            for i, stack_tag in enumerate(reversed(self._stack)):
                 if stack_tag == tag:
-                    found = len(self.stack) - 1 - i
+                    found = len(self._stack) - 1 - i
                     break
-        while len(self.stack) > found:
-            tag = self.stack[-1]
+        while len(self._stack) > found:
+            tag = self._stack[-1]
             method: t.Callable[[], t.Any] | None = getattr(self, "end_" + tag, None)
             if method is not None:
                 self.handle_endtag(tag, method)
             else:
                 self.unknown_endtag(tag)
-            del self.stack[-1]
+            del self._stack[-1]
+            self._stack_counts[tag] -= 1
+            if not self._stack_counts[tag]:
+                del self._stack_counts[tag]
 
     # Overridable -- handle start tag
     def handle_starttag(
@@ -462,11 +580,8 @@ class SGMLParser(_markupbase.ParserBase):
     def handle_endtag(self, tag: str, method: t.Callable[[], t.Any]) -> None:
         method()
 
-    # Example -- report an unbalanced </...> tag.
     def report_unbalanced(self, tag: str) -> None:
-        if self.verbose:
-            print("*** Unbalanced </" + tag + ">")
-            print("*** Stack:", self.stack)
+        pass
 
     def convert_charref(self, name: str) -> str | None:
         """Convert character reference, may be overridden."""
@@ -521,11 +636,53 @@ class SGMLParser(_markupbase.ParserBase):
         pass
 
     # Example -- handle declaration, could be overridden
-    def handle_decl(self, decl: t.Any) -> t.Any:
+    def handle_decl(self, decl: str) -> t.Any:
+        pass
+
+    def unknown_decl(self, data: str) -> t.Any:
+        """
+        Handle a non-DOCTYPE declaration.
+
+        Given an input text like this:
+
+        ..  code-block:: xml
+
+            <!DOCTYPE html>
+            <!SOMETHING bogus>
+
+        This method would be called only for the ``<!SOMETHING bogus>`` declaration:
+
+        ..  code-block:: python
+
+            self.unknown_decl("SOMETHING bogus")
+
+        The default implementation does nothing.
+        """
+
         pass
 
     # Example -- handle processing instruction, could be overridden
     def handle_pi(self, data: str) -> t.Any:
+        """
+        Handle processing instructions.
+
+        Given an input text like this:
+
+        ..  code-block:: xml
+
+            <?xml version="1.0" encoding="UTF-8" ?>
+
+        This method will be called like:
+
+        ..  code-block:: python
+
+            self.handle_pi('xml version="1.0" encoding="UTF-8" ?')
+
+        Note that the closing question mark is not stripped.
+
+        The default implementation does nothing.
+        """
+
         pass
 
     # To be overridden -- handlers for unknown objects

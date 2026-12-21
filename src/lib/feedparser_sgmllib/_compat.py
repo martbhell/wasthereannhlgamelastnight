@@ -27,12 +27,17 @@ else:
             self._length = 0
 
         def write(self, text: str) -> int:
-            self._buffer.extend(text.encode())
+            if not isinstance(text, str):
+                msg = f"string argument expected, got '{type(text).__name__}'"  # type: ignore[unreachable]
+                raise TypeError(msg)
+            # `surrogatepass` lets lone surrogates round-trip,
+            # as they do with `io.StringIO`.
+            self._buffer.extend(text.encode(errors="surrogatepass"))
             self._length += len(text)
             return len(text)
 
         def getvalue(self) -> str:
-            return self._buffer.decode()
+            return self._buffer.decode(errors="surrogatepass")
 
         def tell(self) -> int:
             return self._length
