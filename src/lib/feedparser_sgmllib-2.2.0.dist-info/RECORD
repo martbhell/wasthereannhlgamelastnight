@@ -1,0 +1,10 @@
+feedparser_sgmllib-2.2.0.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4
+feedparser_sgmllib-2.2.0.dist-info/METADATA,sha256=d5HEtar5_Wcbv6weBzXFUm6ASRzXQfuzYrT6EdcFk9M,977
+feedparser_sgmllib-2.2.0.dist-info/RECORD,,
+feedparser_sgmllib-2.2.0.dist-info/WHEEL,sha256=L-WvLdSBvJWHXv5zrQxDvNRnIgoBzLUpcbuiw19KCuQ,88
+feedparser_sgmllib-2.2.0.dist-info/licenses/LICENSE,sha256=3k0fLSrVrQz9FlehBkdrMctdte-dH_hCsjfAyB8MiiM,12775
+feedparser_sgmllib/__init__.py,sha256=XSkwRq1Bd7GQr_Bb8GQFf6XAQtp2LtDNckuRRdN-MAw,24457
+feedparser_sgmllib/__pycache__/__init__.cpython-314.pyc,,
+feedparser_sgmllib/__pycache__/_compat.cpython-314.pyc,,
+feedparser_sgmllib/_compat.py,sha256=VPWEQT-NgXL4w2HWFcPJ7UBnBl_oQWzPxvrmx2GOYOI,1565
+feedparser_sgmllib/py.typed,sha256=47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU,0

@@ -1,0 +1,15 @@
+regex-2026.12.19.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4
+regex-2026.12.19.dist-info/METADATA,sha256=Me9edtSJQnMhCK_BcKmR-lsvRFxzoIWlICE0Kd4F7DA,42315
+regex-2026.12.19.dist-info/RECORD,,
+regex-2026.12.19.dist-info/WHEEL,sha256=vcbVrxExgJlTOosPc8WxPVZmr1KHczqEhb55F8USbmQ,190
+regex-2026.12.19.dist-info/licenses/LICENSE.txt,sha256=v_Ve9M3MjBTOJZ-OirYOJkQYRA1jNfTcE4Jz-9UGFE0,11584
+regex-2026.12.19.dist-info/top_level.txt,sha256=aQmiDMhNTF26cCK4_7D-qaVvhbxClG0wyCTnEhkzYBs,6
+regex/__init__.py,sha256=A5k0rm8Ln7HKsfG-8sEWYehek8zCKEe6sQW5QGUAmSU,75
+regex/__pycache__/__init__.cpython-314.pyc,,
+regex/__pycache__/_main.cpython-314.pyc,,
+regex/__pycache__/_regex_core.cpython-314.pyc,,
+regex/_main.py,sha256=nmaK94sc9gVwspYXbopmi1LUl6uCrdZXvFtwQSfPUXQ,33754
+regex/_regex.cpython-314-x86_64-linux-gnu.so,sha256=hUrsRf9VCNtQOPZ3jDF7S-r7ZgBAtpz4hQhYZIqnxkY,2642984
+regex/_regex_core.py,sha256=p0LXBg8flslf0S69PwdnJhA0V0jfmaczZiNvFx1BW8w,150601
+regex/tests/__pycache__/test_regex.cpython-314.pyc,,
+regex/tests/test_regex.py,sha256=a45AtHvk1WE32CGsRXXU1kd_G6M5Ao_Slw7MU7wBBSA,242682

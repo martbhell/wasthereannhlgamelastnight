@@ -1,5 +1,5 @@
-../../bin/gunicorn,sha256=_6wpRt5e26qwUC3PpeuzapkKW_xZenc7JEuNMM48c80,199
-../../bin/gunicornc,sha256=XnH0nmsqy0gjYWbgDSglPq8lfRcC38JSqUN7FaNVlZU,197
+../../bin/gunicorn,sha256=TJn0Jfq_9fEs-frWrmQETkHXVyx_UM8g8qL0AKPR73I,199
+../../bin/gunicornc,sha256=r874vHDPvML7FblKX1wKrHfxlspOh7l9KIcc_zXs8O4,197
 gunicorn-27.0.1.dist-info/INSTALLER,sha256=zuuue4knoyJ-UwPPXg8fezS7VCrXJQrAP7zeNuwvFQg,4
 gunicorn-27.0.1.dist-info/METADATA,sha256=e2SHSIgKZtnRHqc8lLMFkqHs4EFwSU3zTcAz3wAKG7Y,5590
 gunicorn-27.0.1.dist-info/RECORD,,
